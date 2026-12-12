@@ -1,39 +1,61 @@
 pipeline {
     agent any
-    options { skipDefaultCheckout() }
+
+    environment {
+        IMAGE_NAME = "hw-java-app"
+        CONTAINER_NAME = "hw-java-container"
+    }
 
     stages {
-        stage('Checkout') {
-            steps {
-                checkout scm
-                sh 'ls -la'
-            }
-        }
         stage('Build') {
             steps {
-                sh '''
-                    echo "Building..."
-                    mkdir -p build
-                    echo "Build #${BUILD_NUMBER} at $(date)" > build/output.txt
-                '''
+                echo "Building Docker image ${IMAGE_NAME}:${BUILD_NUMBER}..."
+                sh """
+                    docker build -t "${IMAGE_NAME}:${BUILD_NUMBER}" -t "${IMAGE_NAME}:latest" .
+                """
             }
         }
-        stage('Test') {
+
+        stage('Automation Tests') {
             steps {
-                sh '''
-                    test -f build/output.txt
-                    grep -q "Build #" build/output.txt
-                    echo "All tests passed"
-                '''
+                echo 'Running automated verification test on HW...'
+                sh """
+                    OUTPUT=\$(docker run --rm "${IMAGE_NAME}:${BUILD_NUMBER}")
+                    echo "Program output: \$OUTPUT"
+                    echo "\$OUTPUT" | grep -q "Hello, World - for jenkins- for example-333"
+                """
             }
         }
-        stage('Notify') {
+
+        stage('Code Quality') {
             steps {
-                echo "SUCCESS: Pipeline ${JOB_NAME} #${BUILD_NUMBER} completed!"
+                echo 'Running strict Java compiler lint check...'
+                sh """
+                    javac -Xlint:all -Werror -d /tmp HW.java
+                """
+            }
+        }
+
+        stage('Deploy to Local Docker') {
+            steps {
+                echo "Deploying ${IMAGE_NAME}:${BUILD_NUMBER} to local Docker container..."
+                sh """
+                    docker rm -f "${CONTAINER_NAME}" 2>/dev/null || true
+                    docker run -d \
+                        --name "${CONTAINER_NAME}" \
+                        --restart unless-stopped \
+                        "${IMAGE_NAME}:${BUILD_NUMBER}"
+                """
             }
         }
     }
+
     post {
-        failure { echo 'Pipeline FAILED' }
+        success {
+            echo "Pipeline succeeded. Inspect logs with: docker logs ${CONTAINER_NAME}"
+        }
+        failure {
+            echo "Pipeline failed. Check Jenkins console output for details."
+        }
     }
 }
